@@ -69,6 +69,7 @@ You need Ghostfolio in Docker, behind a reverse proxy.
 
 2. Serve it under the **same address as Ghostfolio**, at `/dodaj/`. See [`Caddyfile.example`](Caddyfile.example).
 3. Sign in to Ghostfolio, then open `https://<your Ghostfolio>/dodaj/`.
+   With OIDC enabled, the page starts the sign-in itself; afterwards open it again.
 4. Upload a file:
    - **XTB:** export the **full history** (date from 2006-01-01) and upload the zip as it is.
    - **Pekao:** the PDF "Wyciąg ze stanu rachunku".

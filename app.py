@@ -362,7 +362,22 @@ const $=id=>document.getElementById(id);let file=null;
 const zl=v=>v.toLocaleString('pl-PL',{style:'currency',currency:'PLN'}),day=d=>d.split('-').reverse().join('.');
 function msg(t,c){$('msg').textContent=t;$('msg').className=c||''}
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const token=()=>sessionStorage.getItem('auth-token')??localStorage.getItem('auth-token');
+let jwt=null;const token=()=>jwt;
+// Sesja moze byc w pamieci karty albo przegladarki, a jedna z nich moze byc juz niewazna.
+async function findToken(){
+ for(const t of new Set([sessionStorage.getItem('auth-token'),localStorage.getItem('auth-token')])){
+  if(t&&(await fetch('/api/v1/user',{headers:{Authorization:'Bearer '+t}})).ok)return t}
+ return null}
+// Bez waznej sesji: logowanie OIDC, najwyzej raz na minute (bez petli). Strona logowania forka wraca potem tutaj.
+async function start(){
+ $('drop').hidden=true;msg('Sprawdzanie logowania…');
+ try{jwt=await findToken();
+  if(jwt){sessionStorage.removeItem('importerLoginAt');$('drop').hidden=false;return msg('')}
+  const info=await(await fetch('/api/v1/info')).json();
+  if(info.globalPermissions?.includes('enableAuthOidc')&&Date.now()-(sessionStorage.getItem('importerLoginAt')||0)>60000){
+   sessionStorage.setItem('importerLoginAt',Date.now());msg('Logowanie…');location.href='/api/auth/oidc';return}
+  login()}
+ catch{msg('Ghostfolio nie odpowiada. Odśwież stronę za chwilę.','err')}}
 function login(){$('drop').hidden=$('add').hidden=true;$('preview').innerHTML='<p><a href="/">Zaloguj się do Ghostfolio</a>, a potem wróć na tę stronę.</p>';msg('Nie jesteś zalogowany w Ghostfolio albo nie masz do niego dostępu.','err')}
 async function api(path,body){
  const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token()},body:JSON.stringify(body)});
@@ -398,7 +413,7 @@ $('add').onclick=async()=>{const prices={};for(const i of document.querySelector
   msg((d.added.length?'Dodano: '+d.added.join(', ')+'.':'Nie było nic nowego do dodania.')+(d.skipped.length?' Ghostfolio odrzuciło: '+d.skipped.join(', ')+'. Dodaj je ręcznie.':''),d.skipped.length?'err':'ok')}
  catch(e){if(e)msg(e.message+' Możesz wgrać ten sam plik ponownie, nic się nie zdubluje.','err')}
  $('add').disabled=$('file').disabled=false};
-if(!token())login();
+start();
 </script></main></body></html>""".replace("__MAX__", str(MAX_FILE))
 
 
