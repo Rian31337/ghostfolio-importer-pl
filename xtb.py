@@ -1,6 +1,5 @@
-#!/usr/bin/env python3
 """
-Import an XTB history export (zip of xlsx files, one per XTB account) into
+XTB part of ghostfolio-upload: import an XTB history export (zip of xlsx files, one per XTB account) into
 Ghostfolio.
 
 Export format (XTB, since 2026-09-21)
@@ -54,26 +53,11 @@ parsed and checked; the whole zip is refused (nothing changed) if:
     Ghostfolio for that account (partial date-range export - importing it
     would delete the older history).
 
-Usage:
-  python3 import.py <path-to-zip>             import (full replace)
-  python3 import.py --dry-run <path-to-zip>   parse + checks only, no writes
-  python3 import.py --diagnose                report activity counts/dupes
-
-A dry run is also forced when the file /data/input/DRY_RUN exists.
-
-Output is also written to /data/last_import.log.
-
-Required environment variables:
-  GHOSTFOLIO_URL             e.g. http://ghostfolio:3333
-  GHOSTFOLIO_SECURITY_TOKEN  the user's Security Token
-
-On a successful (non-dry) import the zip is moved to /data/archive.
+Used by app.py: parse_export() -> check() -> write().
 """
 import glob
 import os
 import re
-import shutil
-import sys
 import tempfile
 import zipfile
 from datetime import datetime, timezone
@@ -84,12 +68,8 @@ import requests
 GHOSTFOLIO_URL = os.environ["GHOSTFOLIO_URL"].rstrip("/")
 GHOSTFOLIO_SECURITY_TOKEN = os.environ["GHOSTFOLIO_SECURITY_TOKEN"]
 
-DATA_DIR = "/data"
-ARCHIVE_DIR = os.path.join(DATA_DIR, "archive")
-DRY_RUN_MARKER = os.path.join(DATA_DIR, "input", "DRY_RUN")
-LOG_FILE = os.path.join(DATA_DIR, "last_import.log")
-
 PLATFORM_NAME = "XTB"
+MAX_UNPACKED = 50_000_000
 
 # XTB ticker suffix -> (Yahoo Finance suffix, instrument currency)
 SUFFIX_MAP = {
@@ -116,30 +96,6 @@ unmapped_suffixes = set()
 
 class ImportRefused(Exception):
     """Raised (before any write) when the export must not be imported."""
-
-
-# ---------------------------------------------------------------- logging
-
-class _Tee:
-    def __init__(self, *streams):
-        self.streams = streams
-
-    def write(self, s):
-        for st in self.streams:
-            st.write(s)
-            st.flush()
-
-    def flush(self):
-        for st in self.streams:
-            st.flush()
-
-
-def setup_log():
-    if os.path.isdir(DATA_DIR):
-        # append: several zips may be imported one after another
-        log = open(LOG_FILE, "a")
-        log.write(f"\n# {datetime.now(timezone.utc).isoformat()}\n")
-        sys.stdout = _Tee(sys.__stdout__, log)
 
 
 # ---------------------------------------------------------------- helpers
@@ -356,7 +312,10 @@ def parse_file(path):
 # ---------------------------------------------------------------- Ghostfolio API
 
 class Ghostfolio:
-    def __init__(self):
+    def __init__(self, jwt=None):
+        if jwt:  # act as an already signed-in user (ghostfolio-upload)
+            self.headers = {"Authorization": f"Bearer {jwt}"}
+            return
         r = requests.post(f"{GHOSTFOLIO_URL}/api/v1/auth/anonymous",
                           json={"accessToken": GHOSTFOLIO_SECURITY_TOKEN}, timeout=30)
         r.raise_for_status()
@@ -402,7 +361,7 @@ class Ghostfolio:
     def import_activities(self, account_id, activities):
         for a in activities:
             a["accountId"] = account_id
-        chunk_size, total_ok = 50, 0
+        chunk_size, total_ok, skipped = 50, 0, []
         for i in range(0, len(activities), chunk_size):
             chunk = activities[i:i + chunk_size]
             r = self.post("/api/v1/import", {"activities": chunk})
@@ -418,7 +377,9 @@ class Ghostfolio:
                     total_ok += 1
                 else:
                     print(f"    SKIPPED {a['type']} {a['symbol']} on {a['date']}: {r2.text[:200]}")
+                    skipped.append(a)
         print(f"  imported {total_ok}/{len(activities)} activities")
+        return skipped
 
 
 # ---------------------------------------------------------------- main flow
@@ -427,13 +388,17 @@ def parse_activity_date(s):
     return datetime.fromisoformat(s.replace("Z", "+00:00"))
 
 
-def run_import(zip_path, dry_run):
-    print(f"Processing {zip_path}{'  [DRY RUN - nothing will be changed]' if dry_run else ''}")
-
+def parse_export(path):
+    """Parse an XTB export (zip, or a single xlsx with its original name)."""
     with tempfile.TemporaryDirectory() as tmp:
-        with zipfile.ZipFile(zip_path) as zf:
-            zf.extractall(tmp)
-        files = sorted(glob.glob(os.path.join(tmp, "**", "*.xlsx"), recursive=True))
+        if path.lower().endswith(".xlsx"):
+            files = [path]
+        else:
+            with zipfile.ZipFile(path) as zf:
+                if sum(i.file_size for i in zf.infolist()) > MAX_UNPACKED:
+                    raise ImportRefused("the zip is too big after unpacking")
+                zf.extractall(tmp)
+            files = sorted(glob.glob(os.path.join(tmp, "**", "*.xlsx"), recursive=True))
         if not files:
             raise ImportRefused("no .xlsx files in the zip")
         parsed = [parse_file(f) for f in files]
@@ -442,11 +407,13 @@ def run_import(zip_path, dry_run):
     dupes = {n for n in names if names.count(n) > 1}
     if dupes:
         raise ImportRefused(f"more than one file maps to account(s) {sorted(dupes)}")
+    return parsed
 
-    gf = Ghostfolio()
+
+def check(gf, parsed):
+    """Compare with Ghostfolio (read-only), fill in account_id / existing_count.
+    Returns [(code, account name, message)] - any problem means: do not import."""
     existing = {a["name"]: a for a in gf.accounts()}
-
-    # ---- checks, before ANY write
     problems = []
     for p in parsed:
         acc = existing.get(p["account_name"])
@@ -455,35 +422,23 @@ def run_import(zip_path, dry_run):
         p["existing_count"] = len(old)
         oldest = min((parse_activity_date(a["date"]) for a in old), default=None)
 
-        print(f"--- {p['file']} -> '{p['account_name']}' ({p['currency']}, XTB #{p['xtb_number']}) ---")
-        print(f"  export from: {p['date_from']}, parsed activities: {len(p['activities'])}, "
-              f"cash balance: {p['balance']} ({p['balance_date']})")
-        print(f"  in Ghostfolio now: {'(new account)' if not acc else f'{len(old)} activities, oldest {oldest}'}"
-              + (f", account currency {acc.get('currency')}" if acc else ""))
-
         if acc and acc.get("currency") != p["currency"]:
-            problems.append(f"{p['account_name']}: Ghostfolio account currency is {acc.get('currency')}, "
-                            f"export is {p['currency']}")
+            problems.append(("currency", p["account_name"],
+                             f"Ghostfolio account currency is {acc.get('currency')}, export is {p['currency']}"))
         if old and not p["activities"]:
-            problems.append(f"{p['account_name']}: export has 0 activities but Ghostfolio has {len(old)} "
-                            f"- would wipe the account")
+            problems.append(("empty", p["account_name"], f"export has 0 activities but Ghostfolio has {len(old)} "
+                                                         f"- would wipe the account"))
         if oldest and p["date_from"] and p["date_from"] > oldest:
-            problems.append(f"{p['account_name']}: export starts {p['date_from']:%Y-%m-%d} but Ghostfolio has "
-                            f"activities from {oldest:%Y-%m-%d} - partial export would delete older history. "
-                            f"Export FULL history from XTB (date from 2006-01-01).")
+            problems.append(("partial", p["account_name"],
+                             f"export starts {p['date_from']:%Y-%m-%d} but Ghostfolio has "
+                             f"activities from {oldest:%Y-%m-%d} - partial export would delete older history. "
+                             f"Export FULL history from XTB (date from 2006-01-01)."))
+    return problems
 
-    if unmapped_suffixes:
-        print(f"WARNING: unmapped ticker suffixes {unmapped_suffixes} (assumed PLN, no Yahoo suffix change)")
 
-    if problems:
-        raise ImportRefused("\n  - " + "\n  - ".join(problems))
-
-    if dry_run:
-        print("DRY RUN OK - all checks passed, nothing changed. Remove input/DRY_RUN to import for real.")
-        return False
-
-    # ---- writes
-    platform_id = gf.platform_id()
+def write(gf, parsed, platform_id):
+    """Replace the activities of every account in the export. Returns the activities Ghostfolio rejected."""
+    skipped = []
     for p in parsed:
         print(f"=== {p['account_name']} ===")
         if p["account_id"] is None:
@@ -491,79 +446,7 @@ def run_import(zip_path, dry_run):
             print(f"  created account ({p['currency']})")
         elif p["existing_count"]:
             print(f"  reset: deleted {gf.delete_activities(p['account_id'])} existing activities")
-        gf.import_activities(p["account_id"], p["activities"])
+        skipped += gf.import_activities(p["account_id"], p["activities"])
         if p["balance"] is not None:
             gf.set_balance(p["account_id"], p["balance"], p["balance_date"])
-            print(f"  set cash balance: {p['balance']} {p['currency']} ({p['balance_date']})")
-    return True
-
-
-def diagnose():
-    """Activity counts + exact duplicates per XTB account (read-only).
-    Written to /data/diagnose_report.txt as well."""
-    lines = []
-
-    def emit(s=""):
-        print(s)
-        lines.append(s)
-
-    gf = Ghostfolio()
-    for acc in gf.accounts():
-        if acc["name"] not in {n for n, _ in ACCOUNTS_BY_PREFIX.values()}:
-            continue
-        activities = gf.activities(acc["id"])
-        emit(f"=== {acc['name']} (id={acc['id']}, currency={acc.get('currency')}) ===")
-        emit(f"  balance: {acc.get('balance')}")
-        emit(f"  total activities: {len(activities)}")
-        seen = {}
-        for a in activities:
-            symbol = (a.get("SymbolProfile") or {}).get("symbol") or a.get("symbol")
-            key = (a.get("type"), symbol, a.get("date"), a.get("quantity"), a.get("unitPrice"))
-            seen[key] = seen.get(key, 0) + 1
-        dupes = {k: v for k, v in seen.items() if v > 1}
-        if dupes:
-            emit(f"  DUPLICATE activities found ({len(dupes)} distinct combos duplicated):")
-            for (type_, symbol, date, qty, price), count in sorted(dupes.items(), key=lambda kv: -kv[1])[:30]:
-                emit(f"    x{count}  {type_} {symbol} qty={qty} price={price} date={date}")
-        else:
-            emit("  no exact-duplicate activities found")
-        emit()
-
-    if os.path.isdir(DATA_DIR):
-        with open(os.path.join(DATA_DIR, "diagnose_report.txt"), "w") as f:
-            f.write("\n".join(lines) + "\n")
-        print("Wrote /data/diagnose_report.txt")
-
-
-def main():
-    args = sys.argv[1:]
-    if args == ["--diagnose"]:
-        diagnose()
-        return
-
-    dry_run = "--dry-run" in args
-    args = [a for a in args if a != "--dry-run"]
-    if len(args) != 1:
-        print("Usage: import.py [--dry-run] <path-to-zip>\n       import.py --diagnose")
-        sys.exit(1)
-    if os.path.exists(DRY_RUN_MARKER):
-        dry_run = True
-
-    setup_log()
-    zip_path = args[0]
-    try:
-        imported = run_import(zip_path, dry_run)
-    except ImportRefused as e:
-        print(f"IMPORT REFUSED - nothing was changed in Ghostfolio:{e}")
-        sys.exit(2)
-
-    if imported:
-        os.makedirs(ARCHIVE_DIR, exist_ok=True)
-        dest = os.path.join(ARCHIVE_DIR, os.path.basename(zip_path))
-        shutil.move(zip_path, dest)
-        print(f"Archived to {dest}")
-    print("Done.")
-
-
-if __name__ == "__main__":
-    main()
+    return skipped

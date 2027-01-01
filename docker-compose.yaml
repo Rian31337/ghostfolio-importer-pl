@@ -1,0 +1,38 @@
+services:
+  ghostfolio-importer:
+    build: .
+    restart: unless-stopped
+    environment:
+      - GHOSTFOLIO_URL=${GHOSTFOLIO_URL:?}
+      - GHOSTFOLIO_SECURITY_TOKEN=${GHOSTFOLIO_SECURITY_TOKEN:?}
+      - BONDS_URL=http://obligacje.internal:8080
+      - ALLOWED_CLIENTS=${ALLOWED_CLIENTS:?}
+      - BONDS_AS_EMERGENCY_FUND=${BONDS_AS_EMERGENCY_FUND:-false}
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    networks:
+      - ghostfolio
+
+  # Bond prices. Built from source: https://github.com/maciekmm/obligacje (MIT)
+  obligacje:
+    build: https://github.com/maciekmm/obligacje.git#v0.7.0
+    restart: unless-stopped
+    volumes:
+      - obligacje-data:/data
+    mem_limit: 1g
+    networks:
+      ghostfolio:
+        aliases:
+          # Ghostfolio rejects scraper URLs whose host has no dot
+          - obligacje.internal
+
+volumes:
+  obligacje-data:
+
+networks:
+  ghostfolio:
+    external: true
+    name: ${GHOSTFOLIO_NETWORK:?}
