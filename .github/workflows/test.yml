@@ -1,0 +1,29 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install openpyxl requests pytest
+      - run: pytest -q
+      - run: docker build -t importer .
+      - name: Start the image
+        run: |
+          docker run -d --name importer -e GHOSTFOLIO_URL=http://ghostfolio:3333 -e GHOSTFOLIO_SECURITY_TOKEN=x importer
+          for i in $(seq 20); do docker exec importer python3 -c "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/healthz')" && exit 0; sleep 1; done
+          docker logs importer; exit 1

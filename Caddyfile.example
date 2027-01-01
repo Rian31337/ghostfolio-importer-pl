@@ -1,0 +1,10 @@
+# The importer must share the address with Ghostfolio: it uses the session of the signed-in user.
+ghostfolio.example.com {
+	redir /dodaj /dodaj/
+	handle_path /dodaj/* {
+		reverse_proxy ghostfolio-importer:8080
+	}
+	handle {
+		reverse_proxy ghostfolio:3333
+	}
+}
