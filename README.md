@@ -1,6 +1,6 @@
-# ghostfolio-xtb-importer
+# ghostfolio-importer-pl
 
-[![test](https://github.com/Rian31337/ghostfolio-xtb-importer/actions/workflows/test.yml/badge.svg)](https://github.com/Rian31337/ghostfolio-xtb-importer/actions/workflows/test.yml)
+[![test](https://github.com/Rian31337/ghostfolio-importer-pl/actions/workflows/test.yml/badge.svg)](https://github.com/Rian31337/ghostfolio-importer-pl/actions/workflows/test.yml)
 
 A small web page that imports Polish investments into [Ghostfolio](https://github.com/ghostfolio/ghostfolio):
 
@@ -60,8 +60,8 @@ You need Ghostfolio in Docker, behind a reverse proxy.
 1. Configure and start:
 
    ```bash
-   git clone https://github.com/Rian31337/ghostfolio-xtb-importer.git
-   cd ghostfolio-xtb-importer
+   git clone https://github.com/Rian31337/ghostfolio-importer-pl.git
+   cd ghostfolio-importer-pl
    cp .env.example .env      # fill in all values
    docker compose up -d --build
    ```
@@ -128,7 +128,7 @@ This is the version I run in my homelab.
 - Dependencies are not pinned.
 
 **Used the old command line version?** It was replaced by this page, including `--dry-run` (now the preview). It is still in the
-[history](https://github.com/Rian31337/ghostfolio-xtb-importer/tree/76c5ae4f14f512c476c12e7804f77bac8aa7d09e). Account names did not change.
+[history](https://github.com/Rian31337/ghostfolio-importer-pl/tree/76c5ae4f14f512c476c12e7804f77bac8aa7d09e). Account names did not change.
 
 Not affiliated with XTB, Pekao or Ghostfolio.
 
