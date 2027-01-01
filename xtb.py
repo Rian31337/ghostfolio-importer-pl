@@ -9,13 +9,14 @@ The zip contains one sub-folder per XTB login, with one xlsx per account:
   11111111/PLN_11111111_<from>_<to>.xlsx    main account (PLN)
   11111111/IKE_22222222_<from>_<to>.xlsx    IKE  (PLN)
   11111111/IKZE_33333333_<from>_<to>.xlsx   IKZE (PLN)
+  11111111/OKI_55555555_<from>_<to>.xlsx    OKI  (PLN, since 2027)
   44444444/USD_44444444_<from>_<to>.xlsx    USD account
 
 The file name prefix decides the Ghostfolio account and its currency:
 
   PLN  -> "XTB"       (PLN)     IKE -> "XTB IKE"  (PLN)
   USD  -> "XTB USD"   (USD)     IKZE -> "XTB IKZE" (PLN)
-  EUR / GBP -> "XTB EUR" / "XTB GBP"
+  OKI  -> "XTB OKI"   (PLN)     EUR / GBP -> "XTB EUR" / "XTB GBP"
 
 Accounts (and the "XTB" platform) are created on first use.
 
@@ -84,6 +85,7 @@ ACCOUNTS_BY_PREFIX = {
     "PLN": ("XTB", "PLN"),
     "IKE": ("XTB IKE", "PLN"),
     "IKZE": ("XTB IKZE", "PLN"),
+    "OKI": ("XTB OKI", "PLN"),
     "USD": ("XTB USD", "USD"),
     "EUR": ("XTB EUR", "EUR"),
     "GBP": ("XTB GBP", "GBP"),
@@ -227,7 +229,7 @@ def parse_open(ws):
 
 def open_positions_currency(ws):
     """Currency from the summary block ('My Trades' | 'Open position value' |
-    amount | currency). Empty for IKE/IKZE."""
+    amount | currency). Empty for IKE/IKZE/OKI."""
     hdr, header = find_header(ws, ["Product", "Metric", "Amount", "Currency"])
     if hdr is None:
         return None
@@ -270,7 +272,7 @@ def parse_file(path):
     fname = os.path.basename(path)
     m = FILE_RE.match(fname)
     if not m or m.group("prefix").upper() not in ACCOUNTS_BY_PREFIX:
-        raise ImportRefused(f"unrecognised file name {fname!r} (expected e.g. PLN_<nr>_..., IKE_, IKZE_, USD_)")
+        raise ImportRefused(f"unrecognised file name {fname!r} (expected e.g. PLN_<nr>_..., IKE_, IKZE_, OKI_, USD_)")
     prefix = m.group("prefix").upper()
     account_name, currency = ACCOUNTS_BY_PREFIX[prefix]
 

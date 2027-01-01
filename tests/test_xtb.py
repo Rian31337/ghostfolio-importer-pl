@@ -62,10 +62,16 @@ def test_parse(tmp_path):
 
 
 @pytest.mark.parametrize("prefix, name, currency", [
-    ("IKE", "XTB IKE", "PLN"), ("IKZE", "XTB IKZE", "PLN"), ("USD", "XTB USD", "USD")])
+    ("IKE", "XTB IKE", "PLN"), ("IKZE", "XTB IKZE", "PLN"), ("OKI", "XTB OKI", "PLN"), ("USD", "XTB USD", "USD")])
 def test_account_from_file_name(tmp_path, prefix, name, currency):
     account, = xtb.parse_export(export(tmp_path, f"{prefix}_22222222_2006-01-01_2026-12-31.xlsx"))
     assert (account["account_name"], account["currency"]) == (name, currency)
+
+
+def test_new_account_without_trades(tmp_path):
+    parsed = xtb.parse_export(export(tmp_path, "OKI_22222222_2006-01-01_2026-12-31.xlsx", trades=False))
+    assert (parsed[0]["activities"], parsed[0]["balance"]) == ([], 99.5)
+    assert xtb.check(Ghostfolio(), parsed) == []
 
 
 def test_refuses_unknown_file(tmp_path):

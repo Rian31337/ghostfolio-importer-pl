@@ -4,7 +4,7 @@
 
 A small web page that imports Polish investments into [Ghostfolio](https://github.com/ghostfolio/ghostfolio):
 
-- **XTB**: the full history export, including IKE and IKZE accounts
+- **XTB**: the full history export, including IKE, IKZE and OKI accounts
 - **Polish treasury bonds** (obligacje skarbowe): the PDF account statement from Pekao
 
 Upload a file, check the preview, click once. Everyone imports into their own portfolio. The page itself is in Polish.
@@ -35,6 +35,7 @@ flowchart LR
 | `PLN_` | XTB | PLN |
 | `IKE_` | XTB IKE | PLN |
 | `IKZE_` | XTB IKZE | PLN |
+| `OKI_` | XTB OKI | PLN |
 | `USD_` | XTB USD | USD |
 | `EUR_` | XTB EUR | EUR |
 | `GBP_` | XTB GBP | GBP |
@@ -119,7 +120,7 @@ This is the version I run in my homelab.
 - The setup above with the official Ghostfolio 3.112.0 and Caddy: both imports, each of them twice, with made-up files.
 - In my own setup: this XTB parser with real exports (PLN, IKE, IKZE and USD accounts), and a real Pekao statement with EDO bonds.
 
-**Not tested:** EUR and GBP accounts, and other bond types than EDO and COI.
+**Not tested:** trades on an OKI account (only a new one with a deposit), EUR and GBP accounts, and other bond types than EDO and COI.
 
 **Limitations:**
 - Only `.PL`, `.US`, `.DE` and `.UK` tickers are mapped. Others are assumed to be in PLN; extend `SUFFIX_MAP` in `xtb.py`.
